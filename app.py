@@ -1,41 +1,34 @@
-from datetime import datetime, timezone
 from flask import Flask, request, jsonify
-from flask_cors import CORS
-from pydantic import ValidationError
-from models import SurveySubmission, StoredSurveyRecord
+from models import SurveySubmission
 from storage import append_json_line
 
 app = Flask(__name__)
-# Allow cross-origin requests so the static HTML can POST from localhost or file://
-CORS(app, resources={r"/v1/*": {"origins": "*"}})
 
+# Health check endpoint
 @app.route("/ping", methods=["GET"])
 def ping():
-    """Simple health check endpoint."""
-    return jsonify({
-        "status": "ok",
-        "message": "API is alive",
-        "utc_time": datetime.now(timezone.utc).isoformat()
-    })
+    return "pong", 200
 
-@app.post("/v1/survey")
+# Main survey endpoint
+@app.route("/v1/survey", methods=["POST"])
 def submit_survey():
-    payload = request.get_json(silent=True)
-    if payload is None:
-        return jsonify({"error": "invalid_json", "detail": "Body must be application/json"}), 400
-
     try:
-        submission = SurveySubmission(**payload)
-    except ValidationError as ve:
-        return jsonify({"error": "validation_error", "detail": ve.errors()}), 422
+        # Validate incoming JSON against SurveySubmission model
+        record = SurveySubmission(**request.json)
 
-    record = StoredSurveyRecord(
-        **submission.dict(),
-        received_at=datetime.now(timezone.utc),
-        ip=request.headers.get("X-Forwarded-For", request.remote_addr or "")
-    )
-    append_json_line(record.dict())
-    return jsonify({"status": "ok"}), 201
+        # Convert to stored version (hashes email + age, adds metadata)
+        stored = record.as_stored(request.remote_addr)
+
+        # Save to JSONL file
+        append_json_line(stored.dict())
+
+        # Return success response
+        return jsonify({"status": "ok"}), 201
+
+    except Exception as e:
+        # If validation fails, return 400 instead of 500
+        return jsonify({"error": str(e)}), 400
+
 
 if __name__ == "__main__":
-    app.run(port=0, debug=True)
+    app.run(port=37231, debug=True)
